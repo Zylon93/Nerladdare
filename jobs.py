@@ -1,0 +1,198 @@
+"""Download job queue: one worker thread, persisted to <outdir>/.jobs.json."""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import queue
+import shutil
+import threading
+import time
+import uuid
+from dataclasses import asdict, dataclass, field, fields
+from typing import Callable
+
+from .ytdlp import QUALITIES, DownloadError, download
+
+log = logging.getLogger("nedladdare.jobs")
+
+FINAL = ("klar", "fel")
+
+
+@dataclass
+class Job:
+    id: str
+    url: str
+    quality: str
+    title: str = ""
+    thumbnail: str = ""
+    status: str = "köad"
+    progress: float = 0.0
+    error: str = ""
+    filepath: str = ""
+    created: float = field(default_factory=time.time)
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d["filename"] = os.path.basename(self.filepath) if self.filepath else ""
+        try:
+            d["size"] = os.path.getsize(self.filepath) if self.filepath else 0
+        except OSError:
+            d["size"] = 0
+        d.pop("filepath")
+        return d
+
+
+class JobQueue:
+    def __init__(self, outdir: str, downloader: Callable = download, cookies_path: str | None = None):
+        self.outdir = outdir = os.path.abspath(outdir)
+        self.tmpdir = os.path.join(outdir, ".tmp")
+        self.downloader = downloader
+        self.cookies_path = cookies_path
+        self.state_path = os.path.join(outdir, ".jobs.json")
+        self._lock = threading.Lock()
+        self._save_lock = threading.Lock()
+        self._procs: dict[str, object] = {}
+        self._jobs: dict[str, Job] = {}
+        self._q: queue.Queue = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        os.makedirs(outdir, exist_ok=True)
+        self._clear_tmp()
+        self._load()
+
+    def _clear_tmp(self) -> None:
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    # --- persistence -------------------------------------------------
+    def _load(self) -> None:
+        try:
+            with open(self.state_path, encoding="utf-8") as f:
+                raw = json.load(f)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            log.warning("kunde inte läsa %s, börjar om", self.state_path)
+            return
+        names = {f.name for f in fields(Job)}
+        changed = False
+        for item in raw if isinstance(raw, list) else []:
+            try:
+                job = Job(**{k: v for k, v in item.items() if k in names})
+            except TypeError:
+                continue
+            if job.status == "klar" and not (job.filepath and os.path.exists(job.filepath)):
+                changed = True
+                continue
+            if job.status not in FINAL:
+                job.status, job.error = "fel", "Avbruten vid omstart"
+                changed = True
+            self._jobs[job.id] = job
+        if changed:
+            self._save()
+
+    def _save(self) -> None:
+        with self._save_lock:  # serialise snapshot+write+replace so saves can't interleave
+            with self._lock:
+                data = [asdict(j) for j in self._jobs.values()]
+            tmp = self.state_path + ".tmp"
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False)
+                os.replace(tmp, self.state_path)
+            except OSError:
+                log.exception("kunde inte spara jobb")
+
+    # --- public API --------------------------------------------------
+    def start(self) -> None:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._worker, name="downloader", daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._q.put(None)
+        if self._thread:
+            self._thread.join(timeout=2)
+
+    def add(self, url: str, quality: str, title: str = "", thumbnail: str = "") -> Job:
+        if quality not in QUALITIES:
+            raise ValueError(f"okänd kvalitet: {quality}")
+        job = Job(id=uuid.uuid4().hex[:10], url=url, quality=quality, title=title or url,
+                  thumbnail=thumbnail)
+        with self._lock:
+            self._jobs[job.id] = job
+        self._save()
+        self._q.put(job.id)
+        return job
+
+    def list(self) -> list[Job]:
+        with self._lock:
+            return sorted(self._jobs.values(), key=lambda j: j.created, reverse=True)
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def delete(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.pop(job_id, None)
+            proc = self._procs.get(job_id)
+        if job is None:
+            return False
+        if proc is not None:
+            try:
+                proc.terminate()  # stop a running yt-dlp; the worker cleans up
+            except OSError:
+                pass
+        if job.filepath:
+            try:
+                os.remove(job.filepath)
+            except OSError:
+                pass
+        self._save()
+        return True
+
+    # --- worker ------------------------------------------------------
+    def _cookies(self) -> str | None:
+        p = self.cookies_path
+        return p if p and os.path.exists(p) else None
+
+    def _worker(self) -> None:
+        while not self._stop.is_set():
+            job_id = self._q.get()
+            if job_id is None:
+                break
+            job = self.get(job_id)
+            if job is None or job.status != "köad":  # deleted while queued
+                continue
+            job.status = "laddar"
+            self._save()
+            last = [0.0]
+
+            def on_progress(p: float, job=job) -> None:
+                job.progress = p
+                if p - last[0] >= 5 or p >= 100:
+                    last[0] = p
+                    self._save()
+            def on_start(proc, job_id=job.id) -> None:
+                with self._lock:
+                    self._procs[job_id] = proc
+            try:
+                path = self.downloader(job.url, job.quality, self.outdir, self._cookies(), on_progress,
+                                       on_start=on_start)
+                job.filepath, job.progress, job.status = path, 100.0, "klar"
+            except DownloadError as e:
+                job.status, job.error = "fel", str(e)
+            except Exception as e:  # never let the worker die
+                log.exception("oväntat fel")
+                job.status, job.error = "fel", f"Oväntat fel: {e}"
+            with self._lock:
+                self._procs.pop(job.id, None)
+            self._clear_tmp()  # only one job runs at a time, so leftovers are safe to remove
+            if self.get(job.id) is None and job.filepath:  # deleted during download
+                try:
+                    os.remove(job.filepath)
+                except OSError:
+                    pass
+            self._save()

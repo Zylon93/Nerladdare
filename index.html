@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1115">
+  <title>Nedladdare</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <h1><span class="logo">⬇</span> Nedladdare</h1>
+    <button id="settingsBtn" class="icon-btn" aria-label="Inställningar">⚙</button>
+  </header>
+
+  <main>
+    <section class="card">
+      <form id="urlForm" autocomplete="off" novalidate>
+        <input id="urlInput" type="url" inputmode="url" placeholder="Klistra in länk" aria-label="Länk">
+        <div class="row">
+          <button type="button" id="pasteBtn" class="btn ghost">Klistra in</button>
+          <button type="submit" id="probeBtn" class="btn primary">Hämta info</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="probeCard" class="card probe hidden" aria-live="polite">
+      <div class="probe-head">
+        <img id="probeThumb" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+        <div>
+          <div id="probeTitle" class="title"></div>
+          <div id="probeMeta" class="meta"></div>
+        </div>
+      </div>
+      <div id="qualityBtns" class="qualities"></div>
+    </section>
+
+    <h2>Nedladdningar</h2>
+    <section id="jobList" class="jobs"></section>
+    <p id="emptyMsg" class="empty hidden">Inget nedladdat än. Dela en video hit eller klistra in en länk.</p>
+  </main>
+
+  <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <div class="sheet-body">
+      <div class="sheet-head">
+        <h2 id="sheetTitle">Inställningar</h2>
+        <button id="sheetClose" class="icon-btn" aria-label="Stäng">✕</button>
+      </div>
+      <dl class="info">
+        <dt>yt-dlp-version</dt><dd id="stVersion">–</dd>
+        <dt>Ledigt utrymme</dt><dd id="stFree">–</dd>
+        <dt>Cookies</dt><dd id="stCookies">–</dd>
+      </dl>
+      <h3>Cookies (för inloggning/åldersverifiering)</h3>
+      <p class="help">Vissa sajter kräver att du är inloggad. Installera tillägget
+        <b>"Get cookies.txt LOCALLY"</b> i en webbläsare på datorn, logga in på sajten,
+        exportera cookies.txt och ladda upp filen här. Den sparas bara på din server.</p>
+      <div class="row stack">
+        <label class="btn ghost file">Ladda upp cookies.txt<input id="cookieFile" type="file" accept=".txt,text/plain"></label>
+        <button id="cookieDel" class="btn danger">Ta bort cookies</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
