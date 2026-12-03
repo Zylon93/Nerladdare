@@ -1,0 +1,14 @@
+services:
+  nedladdare:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    container_name: nedladdare
+    ports:
+      - "8089:8089"
+    volumes:
+      # Ändra vänstra delen om filerna ska hamna någon annanstans, t.ex. /mnt/media/videor
+      - ./downloads:/downloads
+    environment:
+      - TZ=Europe/Stockholm
+    restart: unless-stopped
