@@ -1,5 +1,5 @@
 // Minimal service worker: cache app shell, always go to network for API, files and sharing.
-const CACHE = "nedladdare-v1";
+const CACHE = "nedladdare-v2";
 const SHELL = ["/", "/style.css", "/app.js", "/manifest.json", "/icon.svg", "/icon-192.png"];
 
 self.addEventListener("install", (e) => {

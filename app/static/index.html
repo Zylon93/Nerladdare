@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="theme-color" content="#141218">
   <title>Nedladdare</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -11,56 +11,74 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header class="top">
-    <h1><span class="logo">⬇</span> Nedladdare</h1>
-    <button id="settingsBtn" class="icon-btn" aria-label="Inställningar">⚙</button>
-  </header>
-
+  <div class="glow" aria-hidden="true"></div>
   <main>
+    <!-- Ny nedladdning -->
     <section class="card">
+      <header class="card-head">
+        <span class="avatar teal"><svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg></span>
+        <h1>Nedladdare</h1>
+        <button id="settingsBtn" class="menu-btn" aria-label="Inställningar">⋯</button>
+      </header>
       <form id="urlForm" autocomplete="off" novalidate>
-        <input id="urlInput" type="url" inputmode="url" placeholder="Klistra in länk" aria-label="Länk">
+        <label class="field">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
+          <input id="urlInput" type="url" inputmode="url" placeholder="Klistra in eller dela en länk" aria-label="Länk">
+        </label>
         <div class="row">
-          <button type="button" id="pasteBtn" class="btn ghost">Klistra in</button>
-          <button type="submit" id="probeBtn" class="btn primary">Hämta info</button>
+          <button type="button" id="pasteBtn" class="chip">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 2h-4.18C14.4.84 13.3 0 12 0S9.6.84 9.18 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm7 18H5V4h2v3h10V4h2v16z"/></svg>
+            Klistra in
+          </button>
+          <button type="submit" id="probeBtn" class="pill">Hämta info</button>
         </div>
       </form>
-    </section>
 
-    <section id="probeCard" class="card probe hidden" aria-live="polite">
-      <div class="probe-head">
-        <img id="probeThumb" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
-        <div>
-          <div id="probeTitle" class="title"></div>
-          <div id="probeMeta" class="meta"></div>
+      <div id="probeCard" class="probe hidden" aria-live="polite">
+        <div class="tile probe-head">
+          <img id="probeThumb" alt="" referrerpolicy="no-referrer" onerror="this.style.visibility='hidden'">
+          <div class="probe-text">
+            <div id="probeTitle" class="title"></div>
+            <div id="probeMeta" class="meta"></div>
+          </div>
         </div>
+        <p class="label">Välj kvalitet</p>
+        <div id="qualityBtns" class="qualities"></div>
       </div>
-      <div id="qualityBtns" class="qualities"></div>
     </section>
 
-    <h2>Nedladdningar</h2>
-    <section id="jobList" class="jobs"></section>
-    <p id="emptyMsg" class="empty hidden">Inget nedladdat än. Dela en video hit eller klistra in en länk.</p>
+    <!-- Nedladdningar -->
+    <section class="card">
+      <header class="card-head">
+        <span class="avatar lilac"><svg viewBox="0 0 24 24"><path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-8 12.5v-9l6 4.5-6 4.5z"/></svg></span>
+        <h2>Nedladdningar</h2>
+      </header>
+      <p id="summary" class="summary">Inget nedladdat än.</p>
+      <div id="jobList" class="jobs"></div>
+      <p id="emptyMsg" class="empty hidden">Dela en video hit från valfri app, eller klistra in en länk ovanför.</p>
+      <button id="moreBtn" class="more hidden" type="button">Visa mer <span class="chev">⌄</span></button>
+    </section>
   </main>
 
   <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
     <div class="sheet-body">
+      <div class="handle" aria-hidden="true"></div>
       <div class="sheet-head">
         <h2 id="sheetTitle">Inställningar</h2>
-        <button id="sheetClose" class="icon-btn" aria-label="Stäng">✕</button>
+        <button id="sheetClose" class="menu-btn" aria-label="Stäng">✕</button>
       </div>
-      <dl class="info">
-        <dt>yt-dlp-version</dt><dd id="stVersion">–</dd>
-        <dt>Ledigt utrymme</dt><dd id="stFree">–</dd>
-        <dt>Cookies</dt><dd id="stCookies">–</dd>
-      </dl>
-      <h3>Cookies (för inloggning/åldersverifiering)</h3>
+      <div class="tile info">
+        <div><span>yt-dlp-version</span><b id="stVersion">–</b></div>
+        <div><span>Ledigt utrymme</span><b id="stFree">–</b></div>
+        <div><span>Cookies</span><b id="stCookies">–</b></div>
+      </div>
+      <p class="label">Cookies för inloggning och åldersverifiering</p>
       <p class="help">Vissa sajter kräver att du är inloggad. Installera tillägget
-        <b>"Get cookies.txt LOCALLY"</b> i en webbläsare på datorn, logga in på sajten,
-        exportera cookies.txt och ladda upp filen här. Den sparas bara på din server.</p>
-      <div class="row stack">
-        <label class="btn ghost file">Ladda upp cookies.txt<input id="cookieFile" type="file" accept=".txt,text/plain"></label>
-        <button id="cookieDel" class="btn danger">Ta bort cookies</button>
+        <b>"Get cookies.txt LOCALLY"</b> i webbläsaren på datorn, logga in på sajten,
+        exportera cookies.txt och ladda upp filen här. Den sparas bara på servern.</p>
+      <div class="row">
+        <label class="pill file">Ladda upp cookies.txt<input id="cookieFile" type="file" accept=".txt,text/plain"></label>
+        <button id="cookieDel" class="chip">Ta bort</button>
       </div>
     </div>
   </div>

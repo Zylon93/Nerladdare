@@ -4,6 +4,8 @@ const STATUS = { "köad": "Köad", "laddar": "Laddar", "klar": "Klar", "fel": "F
 let qualities = [];
 let probed = null;
 let pollTimer = null;
+let showAll = false;
+const VISIBLE = 4;
 
 function toast(msg, isErr = false) {
   const t = $("#toast");
@@ -67,8 +69,9 @@ async function doProbe(url) {
     if (probed.thumbnail) $("#probeThumb").src = probed.thumbnail;
     $("#probeTitle").textContent = probed.title || probed.url;
     $("#probeMeta").textContent = [probed.site, fmtDuration(probed.duration)].filter(Boolean).join(" · ");
-    $("#qualityBtns").replaceChildren(...qualities.map((q) =>
-      el("button", { class: "btn", onclick: () => startJob(q.id) }, q.label)));
+    $("#qualityBtns").replaceChildren(...qualities.map((q, i) =>
+      el("button", { class: i === 0 ? "pill" : "tilebtn", onclick: () => startJob(q.id) },
+         i === 0 ? `${q.label} kvalitet` : q.label.replace(" (mp3)", ""))));
   } catch (e) {
     probed = null;
     $("#probeTitle").textContent = "Kunde inte hämta videon";
@@ -102,11 +105,11 @@ function jobRow(j) {
   if (j.status === "fel") label += `: ${j.error}`;
   const info = el("div", {},
     el("div", { class: "title" }, j.title || j.filename || j.url),
-    el("span", { class: "pill " + j.status }, label),
+    el("div", { class: "status " + j.status }, label),
     j.status === "laddar" ? el("div", { class: "bar" }, el("i", { style: `width:${j.progress}%` })) : null);
   const actions = el("div", { class: "actions" },
-    j.status === "klar" ? el("a", { class: "btn primary", href: `/files/${j.id}`, download: j.filename }, "Spara i mobilen") : null,
-    el("button", { class: "btn danger", onclick: () => delJob(j) }, j.status === "klar" ? "Radera" : "Ta bort"));
+    j.status === "klar" ? el("a", { class: "pill", href: `/files/${j.id}`, download: j.filename }, "Spara i mobilen") : null,
+    el("button", { class: "chip", onclick: () => delJob(j) }, j.status === "klar" ? "Radera" : "Ta bort"));
   return el("div", { class: "job" }, thumb, info, actions);
 }
 
@@ -115,9 +118,18 @@ async function refreshJobs() {
   let active = false;
   try {
     const jobs = await api("GET", "/api/jobs");
-    $("#jobList").replaceChildren(...jobs.map(jobRow));
+    const busy = jobs.filter((j) => j.status === "köad" || j.status === "laddar").length;
+    const done = jobs.filter((j) => j.status === "klar").length;
+    $("#jobList").replaceChildren(...(showAll ? jobs : jobs.slice(0, VISIBLE)).map(jobRow));
     $("#emptyMsg").classList.toggle("hidden", jobs.length > 0);
-    active = jobs.some((j) => j.status === "köad" || j.status === "laddar");
+    $("#summary").textContent = jobs.length
+      ? `${done} ${done === 1 ? "fil" : "filer"} klara.` + (busy ? ` ${busy} laddas ner just nu.` : "")
+      : "Inget nedladdat än.";
+    const more = $("#moreBtn");
+    more.classList.toggle("hidden", jobs.length <= VISIBLE);
+    more.classList.toggle("open", showAll);
+    more.firstChild.textContent = showAll ? "Visa färre " : "Visa mer ";
+    active = busy > 0;
   } catch (_) { /* servern nere – försök igen */ }
   pollTimer = setTimeout(refreshJobs, active ? 1000 : 10000);
 }
@@ -161,6 +173,7 @@ async function init() {
     try { await api("DELETE", "/api/cookies"); toast("Cookies borttagna"); loadStatus(); }
     catch (err) { toast(err.message, true); }
   });
+  $("#moreBtn").addEventListener("click", () => { showAll = !showAll; refreshJobs(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshJobs(); });
 
   try { qualities = await api("GET", "/api/qualities"); } catch (_) { qualities = []; }
