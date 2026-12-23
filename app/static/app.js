@@ -186,8 +186,10 @@ async function checkSpace() {
   try {
     const s = await api("GET", "/api/status");
     const w = $("#spaceWarn");
-    w.classList.toggle("hidden", !s.low_space);
-    if (s.low_space) w.textContent = `Bara ${fmtSize(s.free_bytes)} ledigt på servern. Radera gamla filer eller slå på automatisk radering under ⋯.`;
+    w.classList.toggle("hidden", !s.low_space && !s.disk_problem);
+    w.classList.toggle("danger", !!s.disk_problem);
+    if (s.disk_problem) w.textContent = s.disk_problem;
+    else if (s.low_space) w.textContent = `Bara ${fmtSize(s.free_bytes)} ledigt på servern. Radera gamla filer eller slå på automatisk radering under ⋯.`;
   } catch (_) { /* ignorera */ }
 }
 

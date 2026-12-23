@@ -304,6 +304,18 @@ class ServerV2(unittest.TestCase):
             time.sleep(0.02)
         self.assertIn("Testnotis", urllib.parse.unquote_plus(Recorder.hits[0]))
 
+    def test_status_and_jobs_report_missing_disk(self):
+        static = tempfile.mkdtemp()
+        srv = make_server(0, self.dir, static, self.q, probe_fn=lambda u, c: {}, version_fn=lambda: "1",
+                          settings=self.settings, disk_check=lambda: "USB-disken saknas")
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close); self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        d = json.loads(urllib.request.urlopen(base + "/api/status").read())
+        self.assertEqual(d["disk_problem"], "USB-disken saknas")
+        d = json.loads(self.req("GET", "/api/status")[2])
+        self.assertIsNone(d["disk_problem"])
+
     def test_status_reports_space(self):
         d = json.loads(self.req("GET", "/api/status")[2])
         self.assertIn("total_bytes", d)

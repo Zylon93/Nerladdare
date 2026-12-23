@@ -149,3 +149,4 @@ main { max-width: 640px; margin: 0 auto; padding: 0 14px; display: flex; flex-di
 .player-body .title { font-size: 16px; font-weight: 500; margin: 0 8px; flex: 1; }
 .player video { width: 100%; max-height: 70vh; border-radius: var(--r-tile); background: #000; display: block; }
 .player audio { width: 100%; display: block; }
+.warn.danger { color: #ffdad6; background: #5c1f1c; }

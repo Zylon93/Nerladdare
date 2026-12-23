@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
 from . import notify
+from .disk import disk_problem
 from .jobs import JobQueue
 from .settings import Settings
 from .ytdlp import QUALITIES, DownloadError, extract_url, probe
@@ -107,11 +108,13 @@ def content_disposition(filename: str, inline: bool = False) -> str:
 def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 probe_fn: Callable = probe, version_fn: Callable[[], str] | None = None,
                 host: str = "0.0.0.0", settings: Settings | None = None,
-                allow_lan: bool = True) -> ThreadingHTTPServer:
+                allow_lan: bool = True,
+                disk_check: Callable[[], str | None] | None = None) -> ThreadingHTTPServer:
     static_root = os.path.realpath(static_dir)
     cookies_path = os.path.join(outdir, ".cookies.txt")
     version = version_fn or _cached_version()
     settings = settings or Settings(outdir)
+    disk_check = disk_check or (lambda: None)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Nedladdare"
@@ -205,7 +208,7 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 low = usage.free < 5 * 1024**3 or usage.free < usage.total * 0.05
                 return self.send_json(200, {"ytdlp_version": version(), "cookies": bool(self.cookies()),
                                             "free_bytes": usage.free, "total_bytes": usage.total,
-                                            "low_space": low})
+                                            "low_space": low, "disk_problem": disk_check()})
             if path == "/api/settings":
                 return self.send_json(200, settings.get())
             if path.startswith("/api/"):
@@ -385,10 +388,16 @@ def main() -> None:
     allow_lan = os.environ.get("ALLOW_LAN", "0").strip().lower() in ("1", "true", "yes", "ja")
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     settings = Settings(outdir, default_notify_url=os.environ.get("NOTIFY_URL", ""))
-    q = JobQueue(outdir, cookies_path=os.path.join(outdir, ".cookies.txt"), settings=settings)
+    usb = os.environ.get("USB_DISK", "0").strip().lower() in ("1", "true", "yes", "ja")
+    check = lambda: disk_problem(outdir, usb)  # noqa: E731
+    if check():
+        log.error(check())
+    q = JobQueue(outdir, cookies_path=os.path.join(outdir, ".cookies.txt"), settings=settings,
+                 disk_check=check)
     q.start()
     threading.Thread(target=_cleanup_loop, args=(q, settings), name="cleanup", daemon=True).start()
-    srv = make_server(port, outdir, static_dir, q, settings=settings, allow_lan=allow_lan)
+    srv = make_server(port, outdir, static_dir, q, settings=settings, allow_lan=allow_lan,
+                      disk_check=check)
     log.info("Nedladdare lyssnar på port %d, sparar i %s (hemnätverk %s)", port, outdir,
              "tillåtet" if allow_lan else "blockerat, bara Tailscale")
     try:

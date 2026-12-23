@@ -49,12 +49,13 @@ class Job:
 
 class JobQueue:
     def __init__(self, outdir: str, downloader: Callable = download, cookies_path: str | None = None,
-                 settings=None):
+                 settings=None, disk_check: Callable[[], str | None] | None = None):
         self.outdir = outdir = os.path.abspath(outdir)
         self.tmpdir = os.path.join(outdir, ".tmp")
         self.downloader = downloader
         self.cookies_path = cookies_path
         self.settings = settings
+        self.disk_check = disk_check or (lambda: None)
         self.state_path = os.path.join(outdir, ".jobs.json")
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
@@ -125,6 +126,9 @@ class JobQueue:
             start: str | None = None, end: str | None = None) -> Job:
         if quality not in QUALITIES:
             raise ValueError(f"okänd kvalitet: {quality}")
+        problem = self.disk_check()
+        if problem:
+            raise ValueError(problem)
         s_start, s_end = _section(start, end)
         job = Job(id=uuid.uuid4().hex[:10], url=url, quality=quality, title=title or url,
                   thumbnail=thumbnail, section_start=s_start, section_end=s_end)
@@ -187,6 +191,11 @@ class JobQueue:
                 break
             job = self.get(job_id)
             if job is None or job.status != "köad":  # deleted while queued
+                continue
+            problem = self.disk_check()
+            if problem:
+                job.status, job.error, job.finished = "fel", problem, time.time()
+                self._save()
                 continue
             job.status = "laddar"
             self._save()
