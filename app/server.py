@@ -1,6 +1,7 @@
 """HTTP server: static PWA + JSON API. Stdlib only."""
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import mimetypes
@@ -13,7 +14,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
+from . import notify
 from .jobs import JobQueue
+from .settings import Settings
 from .ytdlp import QUALITIES, DownloadError, extract_url, probe
 
 log = logging.getLogger("nedladdare")
@@ -48,25 +51,92 @@ def _cached_version(binary: str = "yt-dlp") -> Callable[[], str]:
     return get
 
 
-def content_disposition(filename: str) -> str:
+# Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), this machine, and Docker's own bridge networks
+# (which is how `tailscale serve` on the host reaches the container).
+_ALWAYS = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48", "172.16.0.0/12")]
+_LAN = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "192.168.0.0/16", "fe80::/10", "fc00::/7")]
+
+BLOCKED_PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">
+<body style="font:16px system-ui;background:#141218;color:#e6e1e5;padding:24px;max-width:520px;margin:auto">
+<h2>Öppna Nedladdare via Tailscale</h2>
+<p>Av säkerhetsskäl svarar appen bara via Tailscale-adressen, t.ex.
+<b>https://hemmet.&lt;ditt-tailnet&gt;.ts.net:8089</b>.</p>
+<p style="color:#cac4d0">Vill du ändå nå den från hemnätverket? Sätt <code>ALLOW_LAN=1</code> i compose.yml.</p>"""
+
+
+def client_allowed(ip: str, allow_lan: bool) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return False
+    if getattr(addr, "ipv4_mapped", None):
+        addr = addr.ipv4_mapped
+    nets = _ALWAYS + (_LAN if allow_lan else [])
+    return any(addr in n for n in nets if n.version == addr.version)
+
+
+def parse_range(header: str | None, size: int):
+    """Return (start, end) inclusive, None for 'send whole file', or 'invalid' for 416."""
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    spec = header[6:].strip()
+    m = re.fullmatch(r"(\d*)-(\d*)", spec)
+    if not m or (not m.group(1) and not m.group(2)):
+        return None
+    if not m.group(1):  # suffix: last N bytes
+        n = int(m.group(2))
+        if n == 0:
+            return "invalid"
+        return max(0, size - n), size - 1
+    start = int(m.group(1))
+    end = int(m.group(2)) if m.group(2) else size - 1
+    if start >= size or end < start:
+        return "invalid"
+    return start, min(end, size - 1)
+
+
+def content_disposition(filename: str, inline: bool = False) -> str:
     ascii_name = filename.encode("ascii", "replace").decode().replace("?", "_")
     ascii_name = ascii_name.replace('"', "'").replace("\\", "_")
     quoted = urllib.parse.quote(filename, safe="")
-    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quoted}"
+    kind = "inline" if inline else "attachment"
+    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quoted}"
 
 
 def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 probe_fn: Callable = probe, version_fn: Callable[[], str] | None = None,
-                host: str = "0.0.0.0") -> ThreadingHTTPServer:
+                host: str = "0.0.0.0", settings: Settings | None = None,
+                allow_lan: bool = True) -> ThreadingHTTPServer:
     static_root = os.path.realpath(static_dir)
     cookies_path = os.path.join(outdir, ".cookies.txt")
     version = version_fn or _cached_version()
+    settings = settings or Settings(outdir)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "Nedladdare"
 
         def log_message(self, fmt, *args):
-            log.info("%s %s", self.address_string(), fmt % args)
+            if getattr(self, "path", "").startswith("/api/jobs") and getattr(self, "command", "") == "GET":
+                log.debug("%s %s", self.address_string(), fmt % args)  # 1-second polling, keep logs quiet
+            else:
+                log.info("%s %s", self.address_string(), fmt % args)
+
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            if not self.server.allow_client(self.client_address[0]):
+                body = BLOCKED_PAGE.encode()
+                self.send_response(403)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+                self.close_connection = True
+                return False
+            return True
 
         # ---- helpers ----
         def send_json(self, status: int, obj) -> None:
@@ -87,7 +157,13 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
             self.send_json(status, {"error": msg})
 
         def read_body(self, limit: int) -> bytes | None:
-            n = int(self.headers.get("Content-Length") or 0)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if n < 0:
+                self.close_connection = True
+                return None
             if n > limit:
                 # drain (bounded) so the client sees our error instead of a broken pipe
                 left = min(n, 32 * 1024 * 1024)
@@ -126,13 +202,24 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 return self.send_json(200, [j.to_dict() for j in queue.list()])
             if path == "/api/status":
                 usage = shutil.disk_usage(outdir)
+                low = usage.free < 5 * 1024**3 or usage.free < usage.total * 0.05
                 return self.send_json(200, {"ytdlp_version": version(), "cookies": bool(self.cookies()),
-                                            "free_bytes": usage.free})
+                                            "free_bytes": usage.free, "total_bytes": usage.total,
+                                            "low_space": low})
+            if path == "/api/settings":
+                return self.send_json(200, settings.get())
             if path.startswith("/api/"):
                 return self.err(404, "Finns inte")
             if path.startswith("/files/"):
-                return self.serve_file(path[len("/files/"):])
+                inline = urllib.parse.parse_qs(u.query).get("inline") == ["1"]
+                return self.serve_file(path[len("/files/"):], inline)
             return self.serve_static(path)
+
+        def do_HEAD(self):
+            u = urllib.parse.urlsplit(self.path)
+            if u.path.startswith("/files/"):
+                return self.serve_file(u.path[len("/files/"):], False, head=True)
+            return self.err(405, "Inte tillåtet")
 
         def do_POST(self):
             path = urllib.parse.urlsplit(self.path).path
@@ -152,19 +239,38 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 url = extract_url(d.get("url"))
                 if not url:
                     return self.err(400, "Ingen giltig länk")
+                if str(d.get("quality", "")) not in QUALITIES:
+                    return self.err(400, "Okänd kvalitet")
                 try:
                     job = queue.add(url, str(d.get("quality", "")), title=str(d.get("title") or ""),
-                                    thumbnail=str(d.get("thumbnail") or ""))
-                except ValueError:
-                    return self.err(400, "Okänd kvalitet")
+                                    thumbnail=str(d.get("thumbnail") or ""),
+                                    start=str(d.get("start") or ""), end=str(d.get("end") or ""))
+                except ValueError as e:
+                    return self.err(400, str(e))
                 return self.send_json(201, job.to_dict())
+            if path == "/api/settings":
+                d = self.read_json()
+                if d is None:
+                    return self.err(400, "Felaktig förfrågan")
+                try:
+                    return self.send_json(200, settings.update(d))
+                except ValueError as e:
+                    return self.err(400, str(e))
+            if path == "/api/notify/test":
+                self.read_body(MAX_JSON)
+                url = settings.get().get("notify_url", "")
+                if not url:
+                    return self.err(400, "Ingen notisadress inlagd")
+                notify.send(url, "klar", "Testnotis från Nedladdare")
+                return self.send_empty(204)
             if path == "/api/cookies":
                 raw = self.read_body(MAX_COOKIES)
                 if raw is None:
                     return self.err(413, "Filen är för stor")
-                with open(cookies_path, "wb") as f:
+                fd = os.open(cookies_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f:
                     f.write(raw)
-                os.chmod(cookies_path, 0o600)
+                os.chmod(cookies_path, 0o600)  # also fixes files created by older versions
                 return self.send_empty(204)
             return self.err(404, "Finns inte")
 
@@ -194,7 +300,7 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
             self.send_header("Content-Length", "0")
             self.end_headers()
 
-        def serve_file(self, jid: str) -> None:
+        def serve_file(self, jid: str, inline: bool = False, head: bool = False) -> None:
             job = queue.get(jid) if ID_RE.match(jid) else None
             if not job or job.status != "klar" or not job.filepath:
                 return self.err(404, "Finns inte")
@@ -203,14 +309,36 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 return self.err(404, "Finns inte")
             size = os.path.getsize(real)
             ctype = mimetypes.guess_type(real)[0] or "application/octet-stream"
-            self.send_response(200)
+            rng = parse_range(self.headers.get("Range"), size)
+            if rng == "invalid":
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            start, end = rng if rng else (0, size - 1)
+            length = max(0, end - start + 1)
+            self.send_response(206 if rng else 200)
             self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition", content_disposition(os.path.basename(real)))
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(length))
+            if rng:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Content-Disposition", content_disposition(os.path.basename(real), inline))
+            self.send_header("Cache-Control", "private, max-age=3600")
             self.end_headers()
+            if head:
+                return
             with open(real, "rb") as f:
+                f.seek(start)
+                left = length
                 try:
-                    shutil.copyfileobj(f, self.wfile, CHUNK)
+                    while left > 0:
+                        chunk = f.read(min(CHUNK, left))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        left -= len(chunk)
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
@@ -236,18 +364,33 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
 
     srv = ThreadingHTTPServer((host, port), Handler)
     srv.daemon_threads = True
+    srv.allow_client = lambda ip: client_allowed(ip, allow_lan)
     return srv
 
 
+def _cleanup_loop(queue: JobQueue, settings: Settings) -> None:
+    while True:
+        try:
+            queue.cleanup(settings.get().get("cleanup_days", 0))
+        except Exception:
+            log.exception("städning misslyckades")
+        time.sleep(3600)
+
+
 def main() -> None:
+    import threading
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     port = int(os.environ.get("PORT", "8089"))
     outdir = os.environ.get("DOWNLOAD_DIR", "/downloads")
+    allow_lan = os.environ.get("ALLOW_LAN", "0").strip().lower() in ("1", "true", "yes", "ja")
     static_dir = os.path.join(os.path.dirname(__file__), "static")
-    q = JobQueue(outdir, cookies_path=os.path.join(outdir, ".cookies.txt"))
+    settings = Settings(outdir, default_notify_url=os.environ.get("NOTIFY_URL", ""))
+    q = JobQueue(outdir, cookies_path=os.path.join(outdir, ".cookies.txt"), settings=settings)
     q.start()
-    srv = make_server(port, outdir, static_dir, q)
-    log.info("Nedladdare lyssnar på port %d, sparar i %s", port, outdir)
+    threading.Thread(target=_cleanup_loop, args=(q, settings), name="cleanup", daemon=True).start()
+    srv = make_server(port, outdir, static_dir, q, settings=settings, allow_lan=allow_lan)
+    log.info("Nedladdare lyssnar på port %d, sparar i %s (hemnätverk %s)", port, outdir,
+             "tillåtet" if allow_lan else "blockerat, bara Tailscale")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

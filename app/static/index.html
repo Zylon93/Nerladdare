@@ -42,6 +42,15 @@
             <div id="probeMeta" class="meta"></div>
           </div>
         </div>
+        <button type="button" id="clipToggle" class="chip clip-toggle" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.64 7.64c.23-.5.36-1.05.36-1.64 0-2.21-1.79-4-4-4S2 3.79 2 6s1.79 4 4 4c.59 0 1.14-.13 1.64-.36L10 12l-2.36 2.36C7.14 14.13 6.59 14 6 14c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4c0-.59-.13-1.14-.36-1.64L12 14l7 7h3v-1L9.64 7.64zM6 8c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm0 12c-1.1 0-2-.89-2-2s.9-2 2-2 2 .89 2 2-.9 2-2 2zm6-7.5c-.28 0-.5-.22-.5-.5s.22-.5.5-.5.5.22.5.5-.22.5-.5.5zM19 3l-6 6 2 2 7-7V3z"/></svg>
+          Klipp ut en del
+        </button>
+        <div id="clipFields" class="clip hidden">
+          <label class="field small"><span>Start</span><input id="clipStart" inputmode="decimal" placeholder="0:00" aria-label="Starttid"></label>
+          <label class="field small"><span>Slut</span><input id="clipEnd" inputmode="decimal" placeholder="slutet" aria-label="Sluttid"></label>
+          <p class="hint">Skriv t.ex. 1:20 och 1:45. Lämna Slut tomt för att ta resten.</p>
+        </div>
         <p class="label">Välj kvalitet</p>
         <div id="qualityBtns" class="qualities"></div>
       </div>
@@ -54,6 +63,7 @@
         <h2>Nedladdningar</h2>
       </header>
       <p id="summary" class="summary">Inget nedladdat än.</p>
+      <div id="spaceWarn" class="tile warn hidden" role="alert"></div>
       <div id="jobList" class="jobs"></div>
       <p id="emptyMsg" class="empty hidden">Dela en video hit från valfri app, eller klistra in en länk ovanför.</p>
       <button id="moreBtn" class="more hidden" type="button">Visa mer <span class="chev">⌄</span></button>
@@ -72,6 +82,24 @@
         <div><span>Ledigt utrymme</span><b id="stFree">–</b></div>
         <div><span>Cookies</span><b id="stCookies">–</b></div>
       </div>
+      <p class="label">Notis när en nedladdning är klar</p>
+      <label class="field"><input id="notifyUrl" type="url" inputmode="url" placeholder="https://webhook.homey.app/…" aria-label="Notisadress"></label>
+      <div class="row">
+        <button id="notifySave" class="pill">Spara</button>
+        <button id="notifyTest" class="chip">Skicka testnotis</button>
+      </div>
+      <p class="help">Appen anropar adressen med titeln som <b>tag</b>. I Homey: skapa ett flöde
+        "När Webhook <i>nedladdare</i> tas emot" → "Skicka push-notis" med taggen.</p>
+
+      <p class="label">Radera automatiskt efter</p>
+      <div id="cleanupChips" class="chips" role="radiogroup" aria-label="Radera automatiskt efter">
+        <button class="chip" data-days="0">Aldrig</button>
+        <button class="chip" data-days="7">7 dagar</button>
+        <button class="chip" data-days="14">14 dagar</button>
+        <button class="chip" data-days="30">30 dagar</button>
+        <button class="chip" data-days="90">90 dagar</button>
+      </div>
+
       <p class="label">Cookies för inloggning och åldersverifiering</p>
       <p class="help">Vissa sajter kräver att du är inloggad. Installera tillägget
         <b>"Get cookies.txt LOCALLY"</b> i webbläsaren på datorn, logga in på sajten,
@@ -80,6 +108,17 @@
         <label class="pill file">Ladda upp cookies.txt<input id="cookieFile" type="file" accept=".txt,text/plain"></label>
         <button id="cookieDel" class="chip">Ta bort</button>
       </div>
+    </div>
+  </div>
+
+  <div id="player" class="player hidden" role="dialog" aria-modal="true" aria-labelledby="playerTitle">
+    <div class="player-body">
+      <div class="sheet-head">
+        <h2 id="playerTitle" class="title"></h2>
+        <button id="playerClose" class="menu-btn" aria-label="Stäng">✕</button>
+      </div>
+      <video id="playerVideo" controls playsinline preload="metadata"></video>
+      <audio id="playerAudio" controls preload="metadata"></audio>
     </div>
   </div>
 

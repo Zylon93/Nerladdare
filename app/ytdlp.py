@@ -36,6 +36,32 @@ def extract_url(text: str | None) -> str | None:
     return m.group(0).rstrip(".,;:!?)]}")
 
 
+def parse_time(text: str) -> float:
+    """'1:20' -> 80, '1:02:03' -> 3723, '45' -> 45. Accepts '.' as separator (phone keypads)."""
+    t = (text or "").strip()
+    if not t:
+        raise ValueError("tom tid")
+    if ":" not in t and t.count(".") == 1 and len(t.split(".")[1]) == 2 and not t.startswith("0."):
+        t = t.replace(".", ":")  # "1.20" typed on a number pad means 1:20
+    parts = t.split(":")
+    if len(parts) > 3:
+        raise ValueError(f"ogiltig tid: {text}")
+    try:
+        nums = [float(x) for x in parts]
+    except ValueError:
+        raise ValueError(f"ogiltig tid: {text}")
+    if any(n < 0 for n in nums) or any(n >= 60 for n in nums[1:]):
+        raise ValueError(f"ogiltig tid: {text}")
+    total = 0.0
+    for n in nums:
+        total = total * 60 + n
+    return int(total) if total == int(total) else total
+
+
+def _fmt(sec: float) -> str:
+    return str(int(sec)) if sec == int(sec) else f"{sec:g}"
+
+
 def _argv(binary: str | Sequence[str]) -> list[str]:
     return [binary] if isinstance(binary, str) else list(binary)
 
@@ -47,7 +73,8 @@ def _common(cookies: str | None) -> list[str]:
     return args
 
 
-def build_args(url: str, quality: str, outdir: str, cookies: str | None) -> list[str]:
+def build_args(url: str, quality: str, outdir: str, cookies: str | None,
+               section: tuple[float, float | None] | None = None) -> list[str]:
     if quality not in QUALITIES:
         raise ValueError(f"okänd kvalitet: {quality}")
     outdir = outdir.rstrip("/") or "/"
@@ -59,15 +86,27 @@ def build_args(url: str, quality: str, outdir: str, cookies: str | None) -> list
         "--windows-filenames",
         "-P", f"home:{outdir}",
         "-P", f"temp:{outdir}/.tmp",
-        "-o", "%(title).120B [%(id)s].%(ext)s",
+        "-o", _template(section),
         "--progress-template", "download:PROG %(progress._percent_str)s",
         "--print", "after_move:filepath",
     ]
+    if section:
+        start, end = section
+        args += ["--download-sections", f"*{_fmt(start)}-{_fmt(end) if end is not None else 'inf'}",
+                 "--force-keyframes-at-cuts"]
     if quality == "audio":
         args += ["-x", "--audio-format", "mp3"]
     else:
         args += ["-f", _FORMATS[quality], "--merge-output-format", "mp4"]
     return args + [url]
+
+
+def _template(section) -> str:
+    if not section:
+        return "%(title).120B [%(id)s].%(ext)s"
+    start, end = section
+    tag = f"{_fmt(start)}-{_fmt(end)}s" if end is not None else f"fran-{_fmt(start)}s"
+    return f"%(title).110B [%(id)s] {tag}.%(ext)s"
 
 
 def _error_from(stderr: str, code: int) -> DownloadError:
@@ -101,8 +140,9 @@ def probe(url: str, cookies: str | None, binary: str | Sequence[str] = "yt-dlp")
 def download(url: str, quality: str, outdir: str, cookies: str | None,
              on_progress: Callable[[float], None],
              binary: str | Sequence[str] = "yt-dlp",
-             on_start: Callable[[subprocess.Popen], None] | None = None) -> str:
-    cmd = _argv(binary) + build_args(url, quality, outdir, cookies)
+             on_start: Callable[[subprocess.Popen], None] | None = None,
+             section: tuple[float, float | None] | None = None) -> str:
+    cmd = _argv(binary) + build_args(url, quality, outdir, cookies, section)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", errors="replace")
     if on_start:

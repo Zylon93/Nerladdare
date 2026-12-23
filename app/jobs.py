@@ -12,7 +12,8 @@ import uuid
 from dataclasses import asdict, dataclass, field, fields
 from typing import Callable
 
-from .ytdlp import QUALITIES, DownloadError, download
+from . import notify
+from .ytdlp import QUALITIES, DownloadError, download, parse_time
 
 log = logging.getLogger("nedladdare.jobs")
 
@@ -31,6 +32,9 @@ class Job:
     error: str = ""
     filepath: str = ""
     created: float = field(default_factory=time.time)
+    section_start: float | None = None
+    section_end: float | None = None
+    finished: float = 0.0
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -44,11 +48,13 @@ class Job:
 
 
 class JobQueue:
-    def __init__(self, outdir: str, downloader: Callable = download, cookies_path: str | None = None):
+    def __init__(self, outdir: str, downloader: Callable = download, cookies_path: str | None = None,
+                 settings=None):
         self.outdir = outdir = os.path.abspath(outdir)
         self.tmpdir = os.path.join(outdir, ".tmp")
         self.downloader = downloader
         self.cookies_path = cookies_path
+        self.settings = settings
         self.state_path = os.path.join(outdir, ".jobs.json")
         self._lock = threading.Lock()
         self._save_lock = threading.Lock()
@@ -115,11 +121,13 @@ class JobQueue:
         if self._thread:
             self._thread.join(timeout=2)
 
-    def add(self, url: str, quality: str, title: str = "", thumbnail: str = "") -> Job:
+    def add(self, url: str, quality: str, title: str = "", thumbnail: str = "",
+            start: str | None = None, end: str | None = None) -> Job:
         if quality not in QUALITIES:
             raise ValueError(f"okänd kvalitet: {quality}")
+        s_start, s_end = _section(start, end)
         job = Job(id=uuid.uuid4().hex[:10], url=url, quality=quality, title=title or url,
-                  thumbnail=thumbnail)
+                  thumbnail=thumbnail, section_start=s_start, section_end=s_end)
         with self._lock:
             self._jobs[job.id] = job
         self._save()
@@ -153,6 +161,20 @@ class JobQueue:
         self._save()
         return True
 
+    def cleanup(self, days: int, now: float | None = None) -> int:
+        """Remove finished/failed jobs (and their files) older than `days`. 0 = off."""
+        if days <= 0:
+            return 0
+        limit = (now or time.time()) - days * 86400
+        with self._lock:
+            old = [j.id for j in self._jobs.values()
+                   if j.status in FINAL and (j.finished or j.created) < limit]
+        for jid in old:
+            self.delete(jid)
+        if old:
+            log.info("städade bort %d gamla nedladdningar", len(old))
+        return len(old)
+
     # --- worker ------------------------------------------------------
     def _cookies(self) -> str | None:
         p = self.cookies_path
@@ -178,9 +200,11 @@ class JobQueue:
             def on_start(proc, job_id=job.id) -> None:
                 with self._lock:
                     self._procs[job_id] = proc
+            kw = {"on_start": on_start}
+            if job.section_start is not None:
+                kw["section"] = (job.section_start, job.section_end)
             try:
-                path = self.downloader(job.url, job.quality, self.outdir, self._cookies(), on_progress,
-                                       on_start=on_start)
+                path = self.downloader(job.url, job.quality, self.outdir, self._cookies(), on_progress, **kw)
                 job.filepath, job.progress, job.status = path, 100.0, "klar"
             except DownloadError as e:
                 job.status, job.error = "fel", str(e)
@@ -189,10 +213,33 @@ class JobQueue:
                 job.status, job.error = "fel", f"Oväntat fel: {e}"
             with self._lock:
                 self._procs.pop(job.id, None)
+            job.finished = time.time()
             self._clear_tmp()  # only one job runs at a time, so leftovers are safe to remove
-            if self.get(job.id) is None and job.filepath:  # deleted during download
-                try:
-                    os.remove(job.filepath)
-                except OSError:
-                    pass
+            if self.get(job.id) is None:  # deleted during download: clean up, no notification
+                if job.filepath:
+                    try:
+                        os.remove(job.filepath)
+                    except OSError:
+                        pass
+                continue
+            if self.settings is not None:
+                notify.send(self.settings.get().get("notify_url", ""), job.status, job.title or job.url)
             self._save()
+
+
+def _section(start: str | None, end: str | None) -> tuple[float | None, float | None]:
+    start = (start or "").strip() if isinstance(start, str) or start is None else str(start)
+    end = (end or "").strip() if isinstance(end, str) or end is None else str(end)
+    if not start and not end:
+        return None, None
+    try:
+        s = parse_time(start) if start else 0
+    except ValueError:
+        raise ValueError("Ogiltig starttid – skriv t.ex. 1:20")
+    try:
+        e = parse_time(end) if end else None
+    except ValueError:
+        raise ValueError("Ogiltig sluttid – skriv t.ex. 1:45")
+    if e is not None and e <= s:
+        raise ValueError("Slut måste vara efter start")
+    return s, e

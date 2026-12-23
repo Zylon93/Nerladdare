@@ -8,7 +8,7 @@ Ladda ner videor från YouTube och tusentals andra sajter till hemservern. Du ka
 2. Välj att hämta den från Git-repot (privat repo: lägg in din GitHub-token). Compose-filen heter `compose.yml`.
 3. Ändra vid behov mappen för nedladdningar i `compose.yml` (`./downloads:/downloads`). Peka den gärna mot en mapp som Glimt eller en mediaserver kan läsa.
 4. Starta stacken. Första bygget tar några minuter.
-5. Testa på `http://<serverns-ip>:8089`.
+5. Testa via Tailscale-adressen nedan (appen svarar inte på hemnätverkets IP om du inte satt `ALLOW_LAN=1`).
 
 ## HTTPS via Tailscale (krävs för Dela-menyn)
 
@@ -32,6 +32,18 @@ docker exec tailscale tailscale serve --bg --https=8089 http://127.0.0.1:8089
 - **Dela → Nedladdare**, eller klistra in en länk och tryck **Hämta info**.
 - Välj **Bästa / 1080p / 720p / Bara ljud (mp3)**.
 - När videon är klar trycker du **Spara i mobilen**. Filen ligger kvar på servern tills du trycker **Radera**.
+
+## Nytt i version 2
+
+- **▶ Spela**: titta eller lyssna direkt i appen, med spolning. Filen sparas inte i mobilen.
+- **Klipp ut en del**: tryck "Klipp ut en del", skriv start och slut (t.ex. 1:20 och 1:45), välj kvalitet.
+- **Notis när klar**: Homey-flödet *Nedladdare – notis när klar* skickar en push till mobilen.
+  Adressen står i `compose.yml` (`NOTIFY_URL`) och kan ändras eller stängas av under ⋯ → Notis.
+  Där finns också "Skicka testnotis".
+- **Radera automatiskt**: under ⋯ väljer du Aldrig / 7 / 14 / 30 / 90 dagar. Städningen körs en gång i timmen.
+  Appen varnar när det är under 5 GB (eller 5 %) ledigt.
+- **Bara via Tailscale**: appen svarar bara via Tailscale (och från servern själv). Öppnar du den via
+  hemnätverkets IP-adress får du en sida som förklarar det. Vill du tillåta hemnätverket: `ALLOW_LAN=1` i `compose.yml`.
 
 ## Bra att veta
 

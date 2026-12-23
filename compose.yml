@@ -11,4 +11,8 @@ services:
       - ./downloads:/downloads
     environment:
       - TZ=Europe/Stockholm
+      # Appen svarar bara via Tailscale. Sätt till 1 om du vill nå den från hemnätverket också.
+      - ALLOW_LAN=0
+      # Homey-flödet "Nedladdare – notis när klar" lyssnar på den här adressen. Kan ändras i appen.
+      - NOTIFY_URL=https://webhook.homey.app/6a8051ee8fac24599f38617f/nedladdare
     restart: unless-stopped

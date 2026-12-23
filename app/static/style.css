@@ -129,3 +129,23 @@ main { max-width: 640px; margin: 0 auto; padding: 0 14px; display: flex; flex-di
   transform: translateX(-50%); background: #e6e1e5; color: #322f35; padding: 14px 20px;
   border-radius: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.45); z-index: 20; max-width: 90vw; font-size: 15px; }
 .toast.err { background: #8c1d18; color: #ffdad6; }
+
+/* v2: klipp, chips, varning, spelare */
+.clip-toggle { margin-top: 14px; }
+.chip.on { background: var(--primary); color: var(--on-primary); border-color: transparent; }
+.chip.on svg { color: var(--on-primary); }
+.clip { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; margin-top: 10px; }
+.field.small { min-height: 52px; padding: 0 16px; gap: 10px; }
+.field.small span { color: var(--muted); font-size: 14px; }
+.field.small input { padding: 14px 0; width: 100%; min-width: 0; }
+.hint { grid-column: 1 / -1; color: var(--faint); font-size: 13px; margin: 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips .chip { min-height: 40px; padding: 0 16px; }
+.warn { padding: 12px 16px; margin: -4px 0 12px; color: #ffd8a8; background: #3b2f22; font-size: 14px; }
+.clipinfo { color: var(--faint); font-size: 13px; margin-top: 2px; }
+.player { position: fixed; inset: 0; background: rgba(0,0,0,.85); z-index: 15; display: flex;
+  align-items: center; justify-content: center; padding: 16px; }
+.player-body { background: var(--card); border-radius: var(--r-card); padding: 14px; width: 100%; max-width: 900px; }
+.player-body .title { font-size: 16px; font-weight: 500; margin: 0 8px; flex: 1; }
+.player video { width: 100%; max-height: 70vh; border-radius: var(--r-tile); background: #000; display: block; }
+.player audio { width: 100%; display: block; }

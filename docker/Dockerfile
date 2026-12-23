@@ -17,5 +17,5 @@ RUN chmod +x /entrypoint.sh
 ENV PORT=8089 DOWNLOAD_DIR=/downloads PYTHONUNBUFFERED=1
 EXPOSE 8089
 VOLUME ["/downloads"]
-HEALTHCHECK --interval=60s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8089/api/qualities')" || exit 1
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/qualities' % os.environ.get('PORT','8089'))" || exit 1
 ENTRYPOINT ["/entrypoint.sh"]

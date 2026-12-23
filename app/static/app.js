@@ -51,6 +51,12 @@ function el(tag, attrs = {}, ...kids) {
   return e;
 }
 
+function fmtClip(j) {
+  if (j.section_start == null) return null;
+  const end = j.section_end == null ? "slutet" : fmtDuration(j.section_end);
+  return `Klipp ${fmtDuration(j.section_start)}–${end}`;
+}
+
 // ---------- probe ----------
 async function doProbe(url) {
   url = (url || "").trim();
@@ -61,6 +67,8 @@ async function doProbe(url) {
   $("#probeTitle").textContent = "Hämtar info…";
   $("#probeMeta").textContent = "";
   $("#qualityBtns").replaceChildren();
+  setClip(false);
+  $("#clipStart").value = ""; $("#clipEnd").value = "";
   $("#probeBtn").disabled = true;
   try {
     probed = await api("POST", "/api/probe", { url });
@@ -81,11 +89,21 @@ async function doProbe(url) {
   }
 }
 
+function setClip(on) {
+  $("#clipFields").classList.toggle("hidden", !on);
+  $("#clipToggle").classList.toggle("on", on);
+  $("#clipToggle").setAttribute("aria-expanded", String(on));
+  if (on) $("#clipStart").focus();
+}
+
 async function startJob(quality) {
   if (!probed) return;
+  const clipping = !$("#clipFields").classList.contains("hidden");
+  const body = { url: probed.url, quality, title: probed.title, thumbnail: probed.thumbnail };
+  if (clipping) { body.start = $("#clipStart").value.trim(); body.end = $("#clipEnd").value.trim(); }
   try {
-    await api("POST", "/api/jobs", { url: probed.url, quality, title: probed.title, thumbnail: probed.thumbnail });
-    toast("Lagd i kön");
+    await api("POST", "/api/jobs", body);
+    toast(clipping && (body.start || body.end) ? "Klippet ligger i kön" : "Lagd i kön");
     probed = null;
     $("#probeCard").classList.add("hidden");
     $("#urlInput").value = "";
@@ -103,13 +121,17 @@ function jobRow(j) {
   if (j.status === "laddar") label += ` ${Math.floor(j.progress)} %`;
   if (j.status === "klar" && j.size) label += ` · ${fmtSize(j.size)}`;
   if (j.status === "fel") label += `: ${j.error}`;
+  const clip = fmtClip(j);
   const info = el("div", {},
     el("div", { class: "title" }, j.title || j.filename || j.url),
+    clip ? el("div", { class: "clipinfo" }, clip) : null,
     el("div", { class: "status " + j.status }, label),
     j.status === "laddar" ? el("div", { class: "bar" }, el("i", { style: `width:${j.progress}%` })) : null);
+  const done = j.status === "klar";
   const actions = el("div", { class: "actions" },
-    j.status === "klar" ? el("a", { class: "pill", href: `/files/${j.id}`, download: j.filename }, "Spara i mobilen") : null,
-    el("button", { class: "chip", onclick: () => delJob(j) }, j.status === "klar" ? "Radera" : "Ta bort"));
+    done ? el("button", { class: "pill", onclick: () => play(j) }, "▶ Spela") : null,
+    done ? el("a", { class: "chip", href: `/files/${j.id}`, download: j.filename, "aria-label": "Spara i mobilen" }, "Spara") : null,
+    el("button", { class: "chip", onclick: () => delJob(j) }, done ? "Radera" : "Ta bort"));
   return el("div", { class: "job" }, thumb, info, actions);
 }
 
@@ -131,7 +153,24 @@ async function refreshJobs() {
     more.firstChild.textContent = showAll ? "Visa färre " : "Visa mer ";
     active = busy > 0;
   } catch (_) { /* servern nere – försök igen */ }
+  checkSpace();
   pollTimer = setTimeout(refreshJobs, active ? 1000 : 10000);
+}
+
+// ---------- player ----------
+function play(j) {
+  const audio = /\.(mp3|m4a|opus|ogg|wav)$/i.test(j.filename || "") || j.quality === "audio";
+  const v = $("#playerVideo"), a = $("#playerAudio");
+  v.classList.toggle("hidden", audio); a.classList.toggle("hidden", !audio);
+  const media = audio ? a : v;
+  $("#playerTitle").textContent = j.title || j.filename;
+  media.src = `/files/${j.id}?inline=1`;
+  $("#player").classList.remove("hidden");
+  media.play().catch(() => { /* användaren trycker play själv */ });
+}
+function closePlayer() {
+  for (const m of [$("#playerVideo"), $("#playerAudio")]) { m.pause(); m.removeAttribute("src"); m.load(); }
+  $("#player").classList.add("hidden");
 }
 
 async function delJob(j) {
@@ -140,14 +179,38 @@ async function delJob(j) {
   try { await api("DELETE", `/api/jobs/${j.id}`); refreshJobs(); } catch (e) { toast(e.message, true); }
 }
 
+// ---------- disk ----------
+async function checkSpace() {
+  if (checkSpace._t && Date.now() - checkSpace._t < 60000) return;
+  checkSpace._t = Date.now();
+  try {
+    const s = await api("GET", "/api/status");
+    const w = $("#spaceWarn");
+    w.classList.toggle("hidden", !s.low_space);
+    if (s.low_space) w.textContent = `Bara ${fmtSize(s.free_bytes)} ledigt på servern. Radera gamla filer eller slå på automatisk radering under ⋯.`;
+  } catch (_) { /* ignorera */ }
+}
+
 // ---------- settings ----------
 async function loadStatus() {
   try {
-    const s = await api("GET", "/api/status");
+    const [s, cfg] = await Promise.all([api("GET", "/api/status"), api("GET", "/api/settings")]);
     $("#stVersion").textContent = s.ytdlp_version;
-    $("#stFree").textContent = fmtSize(s.free_bytes);
+    $("#stFree").textContent = `${fmtSize(s.free_bytes)} av ${fmtSize(s.total_bytes)}`;
     $("#stCookies").textContent = s.cookies ? "Uppladdade" : "Inga";
+    $("#notifyUrl").value = cfg.notify_url;
+    markCleanup(cfg.cleanup_days);
   } catch (e) { toast(e.message, true); }
+}
+function markCleanup(days) {
+  for (const c of document.querySelectorAll("#cleanupChips .chip")) {
+    const on = Number(c.dataset.days) === Number(days);
+    c.classList.toggle("on", on); c.setAttribute("aria-checked", String(on)); c.setAttribute("role", "radio");
+  }
+}
+async function saveSettings(changes, okMsg) {
+  try { const cfg = await api("POST", "/api/settings", changes); markCleanup(cfg.cleanup_days); toast(okMsg); return true; }
+  catch (e) { toast(e.message, true); return false; }
 }
 
 // ---------- init ----------
@@ -172,6 +235,25 @@ async function init() {
   $("#cookieDel").addEventListener("click", async () => {
     try { await api("DELETE", "/api/cookies"); toast("Cookies borttagna"); loadStatus(); }
     catch (err) { toast(err.message, true); }
+  });
+  $("#clipToggle").addEventListener("click", () => setClip($("#clipFields").classList.contains("hidden")));
+  $("#playerClose").addEventListener("click", closePlayer);
+  $("#player").addEventListener("click", (e) => { if (e.target.id === "player") closePlayer(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!$("#player").classList.contains("hidden")) closePlayer(); else $("#sheet").classList.add("hidden");
+  });
+  $("#notifySave").addEventListener("click", () =>
+    saveSettings({ notify_url: $("#notifyUrl").value.trim() }, $("#notifyUrl").value.trim() ? "Notisadressen sparad" : "Notiser avstängda"));
+  $("#notifyTest").addEventListener("click", async () => {
+    if (!(await saveSettings({ notify_url: $("#notifyUrl").value.trim() }, "Sparad"))) return;
+    try { await api("POST", "/api/notify/test", {}); toast("Testnotis skickad – kolla mobilen"); }
+    catch (e) { toast(e.message, true); }
+  });
+  $("#cleanupChips").addEventListener("click", (e) => {
+    const c = e.target.closest(".chip"); if (!c) return;
+    const d = Number(c.dataset.days);
+    saveSettings({ cleanup_days: d }, d ? `Filer raderas efter ${d} dagar` : "Automatisk radering avstängd");
   });
   $("#moreBtn").addEventListener("click", () => { showAll = !showAll; refreshJobs(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshJobs(); });

@@ -44,6 +44,15 @@ for p in ("10.0%", " 55.5%", "100%"):
     if mode == "slow":
         time.sleep(0.2)
 path = os.path.join(outdir, os.environ.get("FAKE_NAME", "Testvideo [abc].mp4"))
-with open(path, "wb") as f:
-    f.write(b"x" * 10)
+src = os.environ.get("FAKE_SRC")
+if src:
+    import shutil
+    path = os.path.splitext(path)[0] + os.path.splitext(src)[1]
+    shutil.copyfile(src, path)
+else:
+    with open(path, "wb") as f:
+        f.write(b"x" * 10)
+if "--download-sections" in args:
+    with open(path + ".args", "w") as f:
+        f.write(args[args.index("--download-sections") + 1])
 print(path)
