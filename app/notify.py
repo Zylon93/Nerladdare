@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -23,15 +24,29 @@ def build_notify_url(template: str, event: str, title: str) -> str:
     return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
+def send_now(template: str, event: str, title: str, timeout: float = 10) -> str | None:
+    """Send and wait. Returns None on success, otherwise a readable error (Swedish)."""
+    url = build_notify_url(template, event, title)
+    host = urllib.parse.urlsplit(url).hostname or url
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Nedladdare"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read(200)
+        return None
+    except urllib.error.HTTPError as e:
+        return f"{host} svarade med fel {e.code}"
+    except urllib.error.URLError as e:
+        return f"Kunde inte nå {host}: {e.reason}"
+    except Exception as e:
+        return f"Kunde inte nå {host}: {e}"
+
+
 def send(template: str, event: str, title: str, timeout: float = 10) -> None:
     if not template:
         return
-    url = build_notify_url(template, event, title)
 
     def run() -> None:
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "Nedladdare"})
-            urllib.request.urlopen(req, timeout=timeout).close()
-        except Exception as e:  # never let a notification break anything
-            log.warning("notis misslyckades: %s", e)
+        err = send_now(template, event, title, timeout)
+        if err:
+            log.warning("notis misslyckades: %s", err)
     threading.Thread(target=run, name="notify", daemon=True).start()

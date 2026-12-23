@@ -316,6 +316,14 @@ class ServerV2(unittest.TestCase):
         d = json.loads(self.req("GET", "/api/status")[2])
         self.assertIsNone(d["disk_problem"])
 
+    def test_notify_test_reports_real_error(self):
+        with socket.socket() as sk:
+            sk.bind(("127.0.0.1", 0)); port = sk.getsockname()[1]
+        self.req("POST", "/api/settings", {"notify_url": f"http://127.0.0.1:{port}/dead"})
+        s, _, b = self.req("POST", "/api/notify/test", {})
+        self.assertEqual(s, 502)
+        self.assertIn("Kunde inte nå", json.loads(b)["error"])
+
     def test_status_reports_space(self):
         d = json.loads(self.req("GET", "/api/status")[2])
         self.assertIn("total_bytes", d)

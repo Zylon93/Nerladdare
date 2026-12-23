@@ -264,7 +264,10 @@ def make_server(port: int, outdir: str, static_dir: str, queue: JobQueue,
                 url = settings.get().get("notify_url", "")
                 if not url:
                     return self.err(400, "Ingen notisadress inlagd")
-                notify.send(url, "klar", "Testnotis från Nedladdare")
+                problem = notify.send_now(url, "klar", "Testnotis från Nedladdare")
+                if problem:
+                    log.warning("testnotis misslyckades: %s", problem)
+                    return self.err(502, problem)
                 return self.send_empty(204)
             if path == "/api/cookies":
                 raw = self.read_body(MAX_COOKIES)
